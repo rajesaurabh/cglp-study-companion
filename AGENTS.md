@@ -28,3 +28,7 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project architecture
+- Keep the CGLP demo's named interface components in `src/components/cglp`; the index route owns metadata and renders the experience, keeping tutor UI out of route definitions.
+- This stage is browser-only demo behaviour, with device-local conversation and mode storage and no microphone capture or AI network calls, as explicitly requested.
