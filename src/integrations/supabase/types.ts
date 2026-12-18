@@ -14,13 +14,71 @@ export type Database = {
   }
   public: {
     Tables: {
-      [_ in never]: never
+      voice_calls: {
+        Row: {
+          date: string
+          expires_at: string
+          finished: boolean
+          id: string
+          reserved_seconds: number
+          started_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          date: string
+          expires_at: string
+          finished?: boolean
+          id?: string
+          reserved_seconds: number
+          started_at?: string
+          user_id: string
+        }
+        Update: {
+          date?: string
+          expires_at?: string
+          finished?: boolean
+          id?: string
+          reserved_seconds?: number
+          started_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      voice_usage: {
+        Row: {
+          date: string
+          seconds_used: number
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          date: string
+          seconds_used?: number
+          user_id: string
+        }
+        Update: {
+          date?: string
+          seconds_used?: number
+          user_id?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      finish_voice_call: {
+        Args: {
+          p_call_id: string
+          p_cancel?: boolean
+          p_seconds: number
+          p_user_id: string
+        }
+        Returns: Json
+      }
+      reserve_voice_call: { Args: { p_user_id: string }; Returns: Json }
     }
     Enums: {
       [_ in never]: never
