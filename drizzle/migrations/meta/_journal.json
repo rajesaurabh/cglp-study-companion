@@ -8,6 +8,13 @@
       "when": 1797616217781,
       "tag": "0000_cglp_voice_allowance",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797642588498,
+      "tag": "0001_add_cglp_chat_throttle",
+      "breakpoints": true
     }
   ]
 }

@@ -1,20 +1,44 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, BookOpen, Check, ChevronRight, Headphones, Leaf, MessageCircle, Mic, Plus, RotateCcw, ShieldCheck, Sparkles } from 'lucide-react';
+import { ArrowDown, ArrowUp, BookOpen, Check, ChevronRight, Copy, Leaf, MessageCircle, Mic, Plus, RotateCcw, ShieldCheck, Sparkles } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import * as Accordion from '@radix-ui/react-accordion';
+import { useMutation } from '@tanstack/react-query';
+import { useServerFn } from '@tanstack/react-start';
+import { sendChatMessage } from '@/lib/cglp.functions';
+import { VoicePanel } from './voice-panel';
 
 export type Mode = 'chat' | 'voice';
 export type Message = { id: string; role: 'student' | 'assistant'; text: string };
-export const DEMO_REPLY = "(Demo reply) I'll be connected to the CGLP tutor soon!";
+export type Conversation = { sessionId: string | null; messages: Message[] };
 export const CHAT_KEY = 'cglp-conversation';
 export const MODE_KEY = 'cglp-mode';
+export const USER_KEY = 'cglp-student-id';
+const STUDENT_ID = /^student-[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const SESSION_ID = /^cglp-[a-f0-9]{8}-\d{1,16}$/i;
+
+export function createStudentId(): string {
+  return `student-${crypto.randomUUID()}`;
+}
+export function createSessionId(): string {
+  return `cglp-${crypto.randomUUID().replaceAll('-', '').slice(0, 8)}-${Date.now()}`;
+}
 export function readMessages(raw: string | null): Message[] {
   try {
     const parsed: unknown = JSON.parse(raw ?? '[]');
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter((m): m is Message => typeof m === 'object' && m !== null && typeof m.id === 'string' && (m.role === 'student' || m.role === 'assistant') && typeof m.text === 'string');
+    const candidate = Array.isArray(parsed) ? parsed : typeof parsed === 'object' && parsed !== null && 'messages' in parsed ? parsed.messages : [];
+    if (!Array.isArray(candidate)) return [];
+    return candidate.filter((m): m is Message => typeof m === 'object' && m !== null && typeof m.id === 'string' && (m.role === 'student' || m.role === 'assistant') && typeof m.text === 'string');
   } catch { return []; }
+}
+export function readConversation(raw: string | null): Conversation {
+  try {
+    const parsed: unknown = JSON.parse(raw ?? '[]');
+    if (typeof parsed === 'object' && parsed !== null && 'sessionId' in parsed && typeof parsed.sessionId === 'string' && SESSION_ID.test(parsed.sessionId)) {
+      return { sessionId: parsed.sessionId, messages: readMessages(raw) };
+    }
+    return { sessionId: null, messages: readMessages(raw) };
+  } catch { return { sessionId: null, messages: [] }; }
 }
 
 export function GrainOverlay() { return <div className="grain" aria-hidden="true" />; }
@@ -39,58 +63,138 @@ const prompts = [
 export function StarterPrompts({ onSend }: { onSend: (text: string) => void }) {
   return <div className="prompt-row" aria-label="Starter prompts">{prompts.map(({ label, text, tone, icon: Icon }) => <button className="prompt-card" key={text} onClick={() => onSend(text)}><span className="prompt-label"><span className={`prompt-icon ${tone}`}><Icon size={15} /></span>{label}<ChevronRight size={14} /></span><span className="prompt-text">{text}</span></button>)}</div>;
 }
-export function ChatPanel({ messages, loading, onSend, onClear, ready }: { messages: Message[]; loading: boolean; onSend: (text: string) => void; onClear: () => void; ready: boolean }) {
+
+function CopyReply({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = setTimeout(() => setCopied(false), 1800);
+    } catch { setCopied(false); }
+  };
+  return <button type="button" className="copy-reply" onClick={copy} aria-label={copied ? 'Copied' : 'Copy reply'}>{copied ? <Check size={14} /> : <Copy size={14} />}<span>{copied ? 'Copied' : 'Copy'}</span></button>;
+}
+
+type ChatFailure = { text: string; message: string };
+export function ChatPanel({ messages, loading, failure, onSend, onRetry, onClear, ready }: {
+  messages: Message[];
+  loading: boolean;
+  failure: ChatFailure | null;
+  onSend: (text: string) => void;
+  onRetry: () => void;
+  onClear: () => void;
+  ready: boolean;
+}) {
   const [input, setInput] = useState('');
   const end = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (messages.length) end.current?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'nearest' }); }, [messages, loading]);
+  useEffect(() => { if (messages.length) end.current?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'nearest' }); }, [messages, loading, failure]);
   const send = () => { if (input.trim() && !loading) { onSend(input.trim()); setInput(''); } };
-  return <section id="chat-panel" role="tabpanel" aria-labelledby="chat-tab" className="study-panel chat-panel"><div className="panel-top"><div className="panel-title"><span className="tiny-dot" /> Your quiet study corner</div><button className="new-chat" onClick={onClear} disabled={!ready}><Plus size={15} /> New chat</button></div><div className="chat-scroll">{messages.length === 0 ? <div className="empty-state"><div className="tutor-mark"><Leaf size={28} strokeWidth={1.4} /><span className="tutor-spark">✦</span></div><h2>Hi there, let’s make it simple.</h2><p>A tricky concept, a quick revision, or a little practice.<br />What would you like to explore today?</p><div className="prompt-heading">A few ideas to get you started <span aria-hidden="true">↴</span></div><StarterPrompts onSend={onSend} /></div> : <div className="messages" role="log" aria-label="Conversation" aria-live="polite">{messages.map(message => <div className={`message-row ${message.role}`} key={message.id}>{message.role === 'assistant' && <span className="message-avatar"><span className="tiny-dot" /></span>}<div className="message-bubble">{message.role === 'assistant' ? <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.text}</ReactMarkdown> : message.text}</div></div>)}{loading && <div className="message-row assistant"><span className="message-avatar"><span className="tiny-dot" /></span><div className="thinking" role="status" aria-label="Thinking"><i /><i /><i /><span>thinking…</span></div></div>}<div ref={end} /></div>}</div><div className="composer-area"><form className="composer" onSubmit={e => { e.preventDefault(); send(); }}><textarea rows={1} value={input} onChange={e => setInput(e.target.value)} aria-label="Your gold loan question" placeholder="Ask anything about gold loans…" onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }} /><button type="submit" className="send-button" aria-label="Send message" disabled={loading || !input.trim() || !ready}><ArrowUp size={21} /></button></form><div className="panel-disclaimer"><ShieldCheck size={12} /><span>A safe space to learn. One question at a time.</span></div></div></section>;
+  return <section id="chat-panel" role="tabpanel" aria-labelledby="chat-tab" className="study-panel chat-panel">
+    <div className="panel-top"><div className="panel-title"><span className="tiny-dot" /> Your quiet study corner</div><button className="new-chat" onClick={onClear} disabled={!ready}><Plus size={15} /> New chat</button></div>
+    <div className="chat-scroll">{messages.length === 0 ? <div className="empty-state"><div className="tutor-mark"><Leaf size={28} strokeWidth={1.4} /><span className="tutor-spark">✦</span></div><h2>Hi there, let’s make it simple.</h2><p>A tricky concept, a quick revision, or a little practice.<br />What would you like to explore today?</p><div className="prompt-heading">A few ideas to get you started <span aria-hidden="true">↴</span></div><StarterPrompts onSend={onSend} /></div> : <div className="messages" role="log" aria-label="Conversation" aria-live="polite">
+      {messages.map(message => <div className={`message-row ${message.role}`} key={message.id}>{message.role === 'assistant' && <span className="message-avatar"><span className="tiny-dot" /></span>}<div className="message-bubble">{message.role === 'assistant' ? <><ReactMarkdown remarkPlugins={[remarkGfm]}>{message.text}</ReactMarkdown><CopyReply text={message.text} /></> : message.text}</div></div>)}
+      {loading && <div className="message-row assistant"><span className="message-avatar"><span className="tiny-dot" /></span><div className="thinking" role="status" aria-label="Thinking"><i /><i /><i /><span>thinking…</span></div></div>}
+      {failure && !loading && <div className="chat-error" role="alert"><span>{failure.message} Your question is still here.</span><button type="button" onClick={onRetry}>Try again</button></div>}
+      <div ref={end} />
+    </div>}</div>
+    <div className="composer-area"><form className="composer" onSubmit={e => { e.preventDefault(); send(); }}><textarea rows={1} maxLength={2000} value={input} onChange={e => setInput(e.target.value)} aria-label="Your gold loan question" placeholder="Ask anything about gold loans…" onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }} /><button type="submit" className="send-button" aria-label="Send message" disabled={loading || !input.trim() || !ready}><ArrowUp size={21} /></button></form><div className="panel-disclaimer"><ShieldCheck size={12} /><span>A safe space to learn. One question at a time.</span></div></div>
+  </section>;
 }
-export function VoicePanel() {
-  const [status, setStatus] = useState('Ready');
-  const active = status === 'Connecting…' || status === 'Listening…' || status === 'Speaking…';
-  useEffect(() => {
-    if (status !== 'Connecting…' && status !== 'Listening…' && status !== 'Speaking…') return;
-    const next = status === 'Connecting…' ? 'Listening…' : status === 'Listening…' ? 'Speaking…' : 'Listening…';
-    const timer = window.setTimeout(() => setStatus(next), status === 'Connecting…' ? 1000 : 3500);
-    return () => window.clearTimeout(timer);
-  }, [status]);
-  return <section id="voice-panel" role="tabpanel" aria-labelledby="voice-tab" className="study-panel voice-panel"><div className="panel-top"><div className="panel-title"><span className="tiny-dot" /> A conversation, at your pace</div><span className="demo-tag">Demo mode</span></div><div className="voice-content"><h2>Let’s talk it through.</h2><p>Sometimes, saying it out loud makes it click.</p><div className={`voice-orbit ${active ? 'active' : ''}`}><button aria-label={active ? 'End call' : 'Tap to talk'} className="talk-button" onClick={() => setStatus(active ? 'Call ended' : 'Connecting…')}><Mic size={34} strokeWidth={1.5} /><span>{active ? 'End call' : 'Tap to talk'}</span></button></div><div className="voice-status" role="status"><span className="tiny-dot" /> {status}</div><div className="transcript"><div className="transcript-label"><MessageCircle size={14} /> Live transcript <span>demo</span></div><p>{status === 'Speaking…' ? "(Demo) Let’s explore gold loans together. Your CGLP tutor will be connected soon!" : status === 'Listening…' ? '(Demo) Your words will appear here as you speak…' : status === 'Connecting…' ? 'Getting your quiet study space ready…' : status === 'Call ended' ? 'Your demo call has ended. Ready when you are.' : 'Your conversation will appear here. No rush.'}</p></div><div className="voice-tip"><Headphones size={17} /><span>Use headphones in a noisy room. Speak naturally —<br /> English or Hinglish is fine.</span></div><p className="voice-demo-note">A little preview — no microphone or real AI connected yet.</p></div></section>;
-}
+
 const faqs = [
-  ['What can the CGLP Assistant help me with?', 'Explore gold loan concepts, understand Indian examples, revise course topics, and practise MCQs. This preview uses demo replies; the CGLP tutor will be connected later.'],
-  ['How do I use Voice Mode?', 'Select Voice or tap “Talk to me”, then tap the microphone button. In this preview, it cycles through demo states without recording audio. Tap “End call” whenever you’re done.'],
-  ["The mic isn't working — what do I do?", 'When real voice is available, allow microphone permission in your browser, try Chrome, and check that no other app is using your mic. This demo does not access your microphone.'],
-  ['Are the answers always correct?', 'The connected tutor is intended to use CGLP course material, but always confirm with your trainer for exams. The replies in this preview are placeholders, not course advice.'],
-  ['Is my chat saved?', 'Yes, only on this device and in this browser. Tap New chat to clear your conversation. Your chat is not sent to a server in this demo.'],
+  ['What can the CGLP Assistant help me with?', 'Explore gold loan concepts, understand Indian examples, revise course topics, and practise MCQs with your connected CGLP tutor by chat or voice.'],
+  ['How do I use Voice Mode?', 'Select Voice or tap “Talk to me”, allow microphone access, then tap “Tap to talk”. Speak naturally and tap “End call” whenever you’re done. Live captions appear when the voice agent provides them.'],
+  ["The mic isn't working — what do I do?", 'Allow microphone permission in your browser, try Chrome, and check that no other app is using your mic. You can also check your device’s input settings and reload the page.'],
+  ['Are the answers always correct?', 'The connected tutor uses your existing CGLP course agent, but always confirm important details with your trainer for exams.'],
+  ['Is my chat saved?', 'Your conversation history is saved only on this device and in this browser. Questions are sent to the tutor when you ask them. Tap New chat to clear the saved conversation and start a fresh tutor session.'],
 ];
 export function FAQ() {
   return <section id="help" className="faq-section scroll-reveal"><div className="section-eyebrow">A LITTLE GUIDANCE</div><h2>A few things you might wonder.</h2><p>Settle in. We’ve got you.</p><Accordion.Root type="single" collapsible className="faq-list">{faqs.map(([question, answer], index) => <Accordion.Item className="faq-item" value={`faq-${index}`} key={question}><Accordion.Header><Accordion.Trigger className="faq-trigger">{question}<Plus size={19} /></Accordion.Trigger></Accordion.Header><Accordion.Content className="faq-content"><div>{answer}</div></Accordion.Content></Accordion.Item>)}</Accordion.Root><div className="faq-note"><BookOpen size={15} /> Made for your CGLP learning journey.</div></section>;
 }
+
 export function Assistant() {
+  const chatFn = useServerFn(sendChatMessage);
+  const chatMutation = useMutation({ mutationFn: chatFn });
   const [mode, setMode] = useState<Mode>('chat');
   const [messages, setMessages] = useState<Message[]>([]);
+  const [sessionId, setSessionId] = useState('');
+  const [userId, setUserId] = useState('');
   const [ready, setReady] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [failure, setFailure] = useState<ChatFailure | null>(null);
+  const activeSession = useRef('');
+
   useEffect(() => {
-    try { setMode(localStorage.getItem(MODE_KEY) === 'voice' ? 'voice' : 'chat'); setMessages(readMessages(localStorage.getItem(CHAT_KEY))); } catch { /* The demo still works when storage is unavailable. */ }
+    try {
+      setMode(localStorage.getItem(MODE_KEY) === 'voice' ? 'voice' : 'chat');
+      const conversation = readConversation(localStorage.getItem(CHAT_KEY));
+      const initialSession = conversation.sessionId ?? createSessionId();
+      const storedUser = localStorage.getItem(USER_KEY) ?? '';
+      const initialUser = STUDENT_ID.test(storedUser) ? storedUser : createStudentId();
+      localStorage.setItem(USER_KEY, initialUser);
+      setUserId(initialUser);
+      setMessages(conversation.messages);
+      setSessionId(initialSession);
+      activeSession.current = initialSession;
+    } catch {
+      const initialSession = createSessionId();
+      setSessionId(initialSession);
+      activeSession.current = initialSession;
+      setUserId(createStudentId());
+    }
     setReady(true);
-    return () => { if (timer.current) clearTimeout(timer.current); };
   }, []);
-  useEffect(() => { if (ready) { try { localStorage.setItem(MODE_KEY, mode); localStorage.setItem(CHAT_KEY, JSON.stringify(messages)); } catch { /* Private browsing may disallow storage. */ } } }, [mode, messages, ready]);
+
+  useEffect(() => {
+    if (ready) {
+      try {
+        localStorage.setItem(MODE_KEY, mode);
+        localStorage.setItem(CHAT_KEY, JSON.stringify({ sessionId, messages }));
+      } catch { /* The tutor still works when device storage is unavailable. */ }
+    }
+  }, [mode, messages, sessionId, ready]);
+
   useEffect(() => {
     const observer = new IntersectionObserver(entries => entries.forEach(entry => { if (entry.isIntersecting) { entry.target.classList.add('revealed'); observer.unobserve(entry.target); } }), { threshold: 0.1 });
     document.querySelectorAll('.scroll-reveal').forEach(el => observer.observe(el));
     return () => observer.disconnect();
   }, []);
-  const send = (text: string) => {
-    if (loading || !ready || !text.trim()) return;
-    setMessages(previous => [...previous, { id: crypto.randomUUID(), role: 'student', text: text.trim() }]);
-    setLoading(true);
-    timer.current = setTimeout(() => { setMessages(previous => [...previous, { id: crypto.randomUUID(), role: 'assistant', text: DEMO_REPLY }]); setLoading(false); timer.current = null; }, 1000);
+
+  const send = (text: string, retry = false) => {
+    const clean = text.trim();
+    if (chatMutation.isPending || !ready || !clean || !sessionId || !userId) return;
+    if (!retry) setMessages(previous => [...previous, { id: crypto.randomUUID(), role: 'student', text: clean }]);
+    setFailure(null);
+    const requestSession = sessionId;
+    chatMutation.mutate({ data: { message: clean, sessionId: requestSession, userId } }, {
+      onSuccess: result => {
+        if (activeSession.current !== requestSession) return;
+        if ('reply' in result) {
+          setMessages(previous => [...previous, { id: crypto.randomUUID(), role: 'assistant', text: result.reply }]);
+        } else {
+          setFailure({ text: clean, message: result.error });
+        }
+      },
+      onError: () => {
+        if (activeSession.current === requestSession) {
+          setFailure({ text: clean, message: 'The tutor could not answer just now. Please try again.' });
+        }
+      },
+    });
   };
-  const clear = () => { if (timer.current) clearTimeout(timer.current); timer.current = null; setMessages([]); setLoading(false); };
+
+  const clear = () => {
+    const freshSession = createSessionId();
+    activeSession.current = freshSession;
+    setSessionId(freshSession);
+    setMessages([]);
+    setFailure(null);
+    chatMutation.reset();
+  };
   const jump = (next: Mode) => { setMode(next); document.getElementById('study')?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'start' }); };
-  return <><BackgroundBlobs /><GrainOverlay /><Nav /><main><Hero onMode={jump} /><section id="study" className="study-section" aria-label="Your CGLP tutor" data-ready={ready}><ModeSwitcher mode={mode} onMode={setMode} />{mode === 'chat' ? <ChatPanel messages={messages} loading={loading} onSend={send} onClear={clear} ready={ready} /> : <VoicePanel />}<div className="below-panel"><span><span className="tiny-dot sage-dot" /> Learn at your own pace</span><span><Leaf size={13} /> A calmer way to prepare</span></div></section><FAQ /></main><footer><span>CGLP Assistant · Certified Gold Loan Professional programme</span><span className="footer-signature"><i /><span className="handwritten">study gently</span></span></footer></>;
+
+  return <><BackgroundBlobs /><GrainOverlay /><Nav /><main><Hero onMode={jump} /><section id="study" className="study-section" aria-label="Your CGLP tutor" data-ready={ready}><ModeSwitcher mode={mode} onMode={setMode} />{mode === 'chat' ? <ChatPanel messages={messages} loading={chatMutation.isPending} failure={failure} onSend={send} onRetry={() => { if (failure) send(failure.text, true); }} onClear={clear} ready={ready} /> : <VoicePanel userId={userId} ready={ready} />}<div className="below-panel"><span><span className="tiny-dot sage-dot" /> Learn at your own pace</span><span><Leaf size={13} /> A calmer way to prepare</span></div></section><FAQ /></main><footer><span>CGLP Assistant · Certified Gold Loan Professional programme</span><span className="footer-signature"><i /><span className="handwritten">study gently</span></span></footer></>;
 }

@@ -31,4 +31,4 @@ use the editor.
 
 ## Project architecture
 - Keep the CGLP demo's named interface components in `src/components/cglp`; the index route owns metadata and renders the experience, keeping tutor UI out of route definitions.
-- This stage is browser-only demo behaviour, with device-local conversation and mode storage and no microphone capture or AI network calls, as explicitly requested.
+- Lyzr chat and Smallest AI voice use the owner's existing agents through TanStack server functions; provider API keys stay server-only, while conversation history and the last-used mode remain device-local.

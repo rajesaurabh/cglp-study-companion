@@ -14,6 +14,25 @@ export type Database = {
   }
   public: {
     Tables: {
+      chat_rate_limits: {
+        Row: {
+          message_count: number
+          user_id: string
+          window_started_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          message_count?: number
+          user_id: string
+          window_started_at?: string
+        }
+        Update: {
+          message_count?: number
+          user_id?: string
+          window_started_at?: string
+        }
+        Relationships: []
+      }
       voice_calls: {
         Row: {
           date: string
@@ -69,6 +88,7 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      consume_chat_message: { Args: { p_user_id: string }; Returns: boolean }
       finish_voice_call: {
         Args: {
           p_call_id: string
