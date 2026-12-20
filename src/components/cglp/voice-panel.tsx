@@ -75,6 +75,7 @@ export function VoicePanel({ userId, ready }: { userId: string; ready: boolean }
     const current = call.current;
     if (!current || current.ending) return;
     current.ending = true;
+    generation.current += 1;
     window.clearTimeout(current.timer);
     call.current = null;
     current.agent.disconnect();
@@ -93,7 +94,10 @@ export function VoicePanel({ userId, ready }: { userId: string; ready: boolean }
     };
     const onVisibility = () => {
       clearHiddenTimer();
-      if (document.hidden) hiddenTimer.current = window.setTimeout(() => finishRef.current(), 60_000);
+      if (document.hidden) hiddenTimer.current = window.setTimeout(() => {
+        generation.current += 1;
+        finishRef.current();
+      }, 60_000);
     };
     const onPageHide = () => {
       generation.current += 1;
@@ -140,6 +144,7 @@ export function VoicePanel({ userId, ready }: { userId: string; ready: boolean }
       const result = await tokenMutation.mutateAsync({ data: { userId } });
       if (!mounted.current || generation.current !== ownGeneration) {
         if ('callId' in result) reportUsage(result.callId, 0);
+        if (mounted.current) setStatus('Ready');
         return;
       }
       if ('error' in result) {

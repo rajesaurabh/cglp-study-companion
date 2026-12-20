@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, cleanup } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Assistant, CHAT_KEY, MODE_KEY, USER_KEY, createSessionId, readConversation, readMessages } from '@/components/cglp/assistant';
-import { sendChatMessage } from '@/lib/cglp.functions';
+import { getVoiceAllowance, sendChatMessage } from '@/lib/cglp.functions';
 
 vi.mock('@/lib/cglp.functions', () => ({
   sendChatMessage: vi.fn(),
@@ -30,6 +30,7 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn();
   Object.assign(navigator, { clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } });
   chatMock.mockReset();
+  vi.mocked(getVoiceAllowance).mockResolvedValue({ remainingSeconds: 600 });
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -43,6 +44,7 @@ describe('CGLP live chat rules', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
     expect(screen.getByText('Explain LTV in simple terms')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
+    await settle();
     const request = chatMock.mock.calls[0]?.[0] as { data: { message: string; userId: string; sessionId: string } } | undefined;
     expect(request?.data.message).toBe('Explain LTV in simple terms');
     expect(request?.data.userId).toMatch(/^student-[0-9a-f-]{36}$/);
@@ -82,7 +84,8 @@ describe('CGLP live chat rules', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await settle();
     expect(chatMock).toHaveBeenCalledTimes(2);
-    expect(chatMock.mock.calls[1]?.[0].data.message).toBe('Explain LTV in simple terms');
+    const retryRequest = chatMock.mock.calls[1]?.[0] as { data: { message: string } } | undefined;
+    expect(retryRequest?.data.message).toBe('Explain LTV in simple terms');
     expect(screen.getAllByText('Explain LTV in simple terms')).toHaveLength(1);
     expect(screen.getByText('A clear answer.')).toBeInTheDocument();
   });
