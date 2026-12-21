@@ -15,9 +15,10 @@ type VoiceAgent = {
   on(event: 'error', listener: () => void): void;
 };
 type AgentConstructor = new (config: { apiKey: string; agentId: string }) => VoiceAgent;
-type ActiveCall = { id: string; agent: VoiceAgent; startedAt: number; ending: boolean; timer: number };
+type ActiveCall = { id: string; agent: VoiceAgent; startedAt: number; ending: boolean; timer: number; sessionStarted: boolean };
+type VoiceError = { message: string; action: 'retry' | 'reconnect' | null; showChat: boolean };
 
-export function VoicePanel({ userId, ready }: { userId: string; ready: boolean }) {
+export function VoicePanel({ userId, ready, onUseChat }: { userId: string; ready: boolean; onUseChat: () => void }) {
   const queryClient = useQueryClient();
   const allowanceFn = useServerFn(getVoiceAllowance);
   const tokenFn = useServerFn(createVoiceToken);
@@ -26,7 +27,7 @@ export function VoicePanel({ userId, ready }: { userId: string; ready: boolean }
   const finishMutation = useMutation({ mutationFn: finishFn });
   const [status, setStatus] = useState<VoiceStatus>('Ready');
   const [starting, setStarting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<VoiceError | null>(null);
   const [captions, setCaptions] = useState<Caption[]>([]);
   const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null);
   const agentConstructor = useRef<AgentConstructor | null>(null);
@@ -55,7 +56,7 @@ export function VoicePanel({ userId, ready }: { userId: string; ready: boolean }
     void import('@smallest-ai/agent-sdk').then(module => {
       if (!cancelled) agentConstructor.current = module.AtomsAgent as unknown as AgentConstructor;
     }).catch(() => {
-      if (!cancelled) setError('Voice could not load. Please check your connection and try again.');
+      if (!cancelled) setError({ message: 'Voice could not load. Check your connection and try again.', action: 'retry', showChat: true });
     });
     return () => { cancelled = true; };
   }, []);
@@ -123,10 +124,18 @@ export function VoicePanel({ userId, ready }: { userId: string; ready: boolean }
     setCaptions([]);
     const ownGeneration = ++generation.current;
     let microphoneCheck: MediaStream | null = null;
+    let stage: 'checks' | 'token' | 'connect' = 'checks';
 
     try {
-      if (!navigator.mediaDevices?.getUserMedia) {
-        setError('This browser does not support voice calls. Please try Chrome.');
+      const inAppBrowser = /Instagram|FBAN|FBAV|WhatsApp/i.test(navigator.userAgent);
+      if (!window.isSecureContext) {
+        setError({ message: 'Voice needs a secure HTTPS connection. Open the secure link in Chrome, then try again.', action: 'retry', showChat: true });
+        return;
+      }
+      if (inAppBrowser || !navigator.mediaDevices?.getUserMedia) {
+        setError({ message: inAppBrowser
+          ? 'This in-app browser may not support voice. Open this page in Chrome, then try again.'
+          : 'This browser does not support voice calls. Open this page in Chrome, then try again.', action: 'retry', showChat: true });
         return;
       }
       microphoneCheck = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -141,7 +150,24 @@ export function VoicePanel({ userId, ready }: { userId: string; ready: boolean }
         Constructor = module.AtomsAgent as unknown as AgentConstructor;
         agentConstructor.current = Constructor;
       }
-      const result = await tokenMutation.mutateAsync({ data: { userId } });
+
+      stage = 'token';
+      const requestFreshToken = async () => {
+        let lastError: unknown = null;
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          try {
+            const result = await tokenMutation.mutateAsync({ data: { userId } });
+            if (!('error' in result) || result.error === 'limit' || result.error === 'active' || attempt === 1) return result;
+          } catch (caught) {
+            lastError = caught;
+            if (attempt === 1) throw caught;
+          }
+          if (!mounted.current || generation.current !== ownGeneration) throw lastError ?? new Error('Voice attempt cancelled');
+          setError({ message: 'The connection hiccuped. Trying once more…', action: null, showChat: false });
+        }
+        throw lastError ?? new Error('Voice token request failed');
+      };
+      const result = await requestFreshToken();
       if (!mounted.current || generation.current !== ownGeneration) {
         if ('callId' in result) reportUsage(result.callId, 0);
         if (mounted.current) setStatus('Ready');
@@ -150,22 +176,26 @@ export function VoicePanel({ userId, ready }: { userId: string; ready: boolean }
       if ('error' in result) {
         if (result.error === 'limit') {
           setRemainingSeconds(0);
-          setError('You’ve used today’s 10 voice minutes. Come back tomorrow.');
+          setError({ message: 'You’ve used today’s 10 voice minutes. Voice resets tomorrow — chat is still here whenever you need it.', action: null, showChat: true });
         } else if (result.error === 'active') {
-          setError('Another voice call is still active. Please try again shortly.');
+          setError({ message: 'Another voice call is still active. Give it a moment, then try again.', action: 'retry', showChat: true });
         } else {
-          setError(result.error);
+          setError({ message: 'Voice could not connect after two attempts. Check your connection and try again.', action: 'retry', showChat: true });
         }
         setStatus('Ready');
         return;
       }
 
+      setError(null);
       setRemainingSeconds(result.allowedSeconds);
       const agent = new Constructor({ apiKey: result.token, agentId: result.agentId });
       const timer = window.setTimeout(() => finishRef.current(), Math.min(600, result.allowedSeconds) * 1000);
-      call.current = { id: result.callId, agent, startedAt: Date.now(), ending: false, timer };
+      call.current = { id: result.callId, agent, startedAt: Date.now(), ending: false, timer, sessionStarted: false };
       agent.on('session_started', () => {
-        if (generation.current === ownGeneration) setStatus('Listening…');
+        if (generation.current === ownGeneration) {
+          if (call.current) call.current.sessionStarted = true;
+          setStatus('Listening…');
+        }
       });
       agent.on('agent_start_talking', () => {
         if (generation.current === ownGeneration) setStatus('Speaking…');
@@ -183,19 +213,31 @@ export function VoicePanel({ userId, ready }: { userId: string; ready: boolean }
       });
       agent.on('error', () => {
         if (generation.current === ownGeneration) {
-          setError('The voice connection was interrupted. Please try again.');
+          const dropped = call.current?.sessionStarted ?? false;
+          setError({ message: dropped
+            ? 'The call dropped mid-way. Reconnect with a fresh voice session when you’re ready.'
+            : 'The voice connection was interrupted. Reconnect with a fresh voice session.', action: 'reconnect', showChat: true });
           finishRef.current();
         }
       });
+      stage = 'connect';
       await agent.connect();
     } catch (caught) {
       if (mounted.current && generation.current === ownGeneration) {
         const name = caught instanceof DOMException ? caught.name : '';
-        setError(name === 'NotAllowedError' || name === 'SecurityError'
-          ? 'Please allow microphone access in your browser, then try again.'
-          : name === 'NotFoundError'
-            ? 'No microphone was found. Connect one and try again.'
-            : 'The voice call could not start. Please check your connection and try again.');
+        if (stage === 'checks') {
+          setError({ message: name === 'NotAllowedError' || name === 'SecurityError'
+            ? 'Microphone access is off. Tap the lock icon in your browser’s address bar, allow Microphone, then try again.'
+            : name === 'NotFoundError'
+              ? 'No microphone was found. Connect one, then try again.'
+              : name === 'NotReadableError'
+                ? 'Another app may be using your microphone. Close that app, then try again.'
+                : 'Your microphone could not be checked. Open this page in Chrome and try again.', action: 'retry', showChat: true });
+        } else {
+          setError({ message: stage === 'token'
+            ? 'Voice could not connect after two attempts. Check your connection and try again.'
+            : 'The voice call could not start. Check your connection and try again.', action: 'retry', showChat: true });
+        }
         finishRef.current();
         if (!call.current) setStatus('Ready');
       }
@@ -220,7 +262,7 @@ export function VoicePanel({ userId, ready }: { userId: string; ready: boolean }
           aria-label={active ? 'End call' : connecting ? 'Connecting' : 'Tap to talk'}
           className="talk-button"
           disabled={!ready || connecting || (!active && remainingSeconds === 0)}
-          onClick={() => { if (active) endCall(); else void startCall(); }}
+          onClick={() => { if (active) { setError(null); endCall(); } else void startCall(); }}
         >
           <Mic size={34} strokeWidth={1.5} />
           <span>{active ? 'End call' : connecting ? 'Connecting…' : 'Tap to talk'}</span>
@@ -228,7 +270,13 @@ export function VoicePanel({ userId, ready }: { userId: string; ready: boolean }
       </div>
       <div className="voice-status" role="status"><span className="tiny-dot" /> {status}</div>
       <div className="voice-minutes">Minutes left today: {minutes}</div>
-      {error && <div className="voice-error" role="alert">{error}</div>}
+      {error && <div className="voice-error" role="alert">
+        <span>{error.message}</span>
+        {(error.action || error.showChat) && <div className="voice-error-actions">
+          {error.action && <button type="button" className="voice-retry" onClick={() => void startCall()} disabled={starting}>{error.action === 'reconnect' ? 'Reconnect' : 'Try again'}</button>}
+          {error.showChat && <button type="button" className="voice-use-chat" onClick={onUseChat}>Use chat instead</button>}
+        </div>}
+      </div>}
       {captions.length > 0 && <div className="transcript" aria-live="polite">
         <div className="transcript-label"><MessageCircle size={14} /> Live captions</div>
         <div className="caption-list">{captions.map((caption, index) => <p key={`${index}-${caption.role}`}><strong>{caption.role === 'user' ? 'You' : 'Tutor'}</strong>{caption.text}</p>)}</div>

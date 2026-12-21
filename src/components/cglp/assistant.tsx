@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, BookOpen, Check, ChevronRight, Copy, Leaf, MessageCircle, Mic, Plus, RotateCcw, ShieldCheck, Sparkles } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -80,7 +80,7 @@ function CopyReply({ text }: { text: string }) {
 }
 
 type ChatFailure = { text: string; message: string };
-export function ChatPanel({ messages, loading, failure, onSend, onRetry, onClear, ready }: {
+export function ChatPanel({ messages, loading, failure, onSend, onRetry, onClear, ready, online }: {
   messages: Message[];
   loading: boolean;
   failure: ChatFailure | null;
@@ -88,27 +88,71 @@ export function ChatPanel({ messages, loading, failure, onSend, onRetry, onClear
   onRetry: () => void;
   onClear: () => void;
   ready: boolean;
+  online: boolean;
 }) {
   const [input, setInput] = useState('');
-  const end = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (messages.length) end.current?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'nearest' }); }, [messages, loading, failure]);
-  const send = () => { if (input.trim() && !loading) { onSend(input.trim()); setInput(''); } };
+  const [inputHint, setInputHint] = useState<string | null>(null);
+  const [hasNewMessage, setHasNewMessage] = useState(false);
+  const scrollArea = useRef<HTMLDivElement>(null);
+  const nearBottom = useRef(true);
+  const previousCount = useRef(messages.length);
+  const scrollToBottom = useCallback(() => {
+    const area = scrollArea.current;
+    if (!area) return;
+    nearBottom.current = true;
+    setHasNewMessage(false);
+    const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+    if (typeof area.scrollTo === 'function') area.scrollTo({ top: area.scrollHeight, behavior });
+    else area.scrollTop = area.scrollHeight;
+  }, []);
+  useEffect(() => {
+    const count = messages.length;
+    const added = count > previousCount.current;
+    const ownMessage = added && messages[count - 1]?.role === 'student';
+    if (count === 0) {
+      nearBottom.current = true;
+      setHasNewMessage(false);
+    } else if (nearBottom.current || ownMessage || loading) scrollToBottom();
+    else if (added) setHasNewMessage(true);
+    previousCount.current = count;
+  }, [messages, loading, scrollToBottom]);
+  const send = () => {
+    if (loading || !ready || !online) return;
+    const clean = input.trim();
+    if (!clean) {
+      setInputHint('Write a question first — even a small one is a good place to start.');
+      return;
+    }
+    if (clean.length > 2000) {
+      setInputHint('Keep your question under 2,000 characters. A little shorter will do.');
+      return;
+    }
+    setInputHint(null);
+    onSend(clean);
+    setInput('');
+  };
   return <section id="chat-panel" role="tabpanel" aria-labelledby="chat-tab" className="study-panel chat-panel">
     <div className="panel-top"><div className="panel-title"><span className="tiny-dot" /> Your quiet study corner</div><button className="new-chat" onClick={onClear} disabled={!ready}><Plus size={15} /> New chat</button></div>
-    <div className="chat-scroll">{messages.length === 0 ? <div className="empty-state"><div className="tutor-mark"><Leaf size={28} strokeWidth={1.4} /><span className="tutor-spark">✦</span></div><h2>Hi there, let’s make it simple.</h2><p>A tricky concept, a quick revision, or a little practice.<br />What would you like to explore today?</p><div className="prompt-heading">A few ideas to get you started <span aria-hidden="true">↴</span></div><StarterPrompts onSend={onSend} /></div> : <div className="messages" role="log" aria-label="Conversation" aria-live="polite">
-      {messages.map(message => <div className={`message-row ${message.role}`} key={message.id}>{message.role === 'assistant' && <span className="message-avatar"><span className="tiny-dot" /></span>}<div className="message-bubble">{message.role === 'assistant' ? <><ReactMarkdown remarkPlugins={[remarkGfm]}>{message.text}</ReactMarkdown><CopyReply text={message.text} /></> : message.text}</div></div>)}
+    {!online && <div className="offline-banner" role="status">You’re offline. Your saved chat is still here; sending will resume when you reconnect.</div>}
+    <div className="chat-scroll" ref={scrollArea} onScroll={event => {
+      const area = event.currentTarget;
+      const close = area.scrollHeight - area.scrollTop - area.clientHeight < 96;
+      nearBottom.current = close;
+      if (close) setHasNewMessage(false);
+    }}>{messages.length === 0 ? <div className="empty-state"><div className="tutor-mark"><Leaf size={28} strokeWidth={1.4} /><span className="tutor-spark">✦</span></div><h2>Hi there, let’s make it simple.</h2><p>A tricky concept, a quick revision, or a little practice.<br />What would you like to explore today?</p><div className="prompt-heading">A few ideas to get you started <span aria-hidden="true">↴</span></div><StarterPrompts onSend={onSend} /></div> : <div className="messages" role="log" aria-label="Conversation" aria-live="polite" aria-busy={loading}>
+      {messages.map(message => <div className={`message-row ${message.role}`} key={message.id}>{message.role === 'assistant' && <span className="message-avatar"><span className="tiny-dot" /></span>}<div className="message-bubble">{message.role === 'assistant' ? <><ReactMarkdown remarkPlugins={[remarkGfm]} components={{ table: ({ children }) => <div className="markdown-table-scroll"><table>{children}</table></div> }}>{message.text}</ReactMarkdown><CopyReply text={message.text} /></> : message.text}</div></div>)}
       {loading && <div className="message-row assistant"><span className="message-avatar"><span className="tiny-dot" /></span><div className="thinking" role="status" aria-label="Thinking"><i /><i /><i /><span>thinking…</span></div></div>}
-      {failure && !loading && <div className="chat-error" role="alert"><span>{failure.message} Your question is still here.</span><button type="button" onClick={onRetry}>Try again</button></div>}
-      <div ref={end} />
+      {failure && !loading && <div className="chat-error" role="alert"><span>{failure.message} Your question is still here.</span><button type="button" onClick={onRetry} disabled={!online}>Try again</button></div>}
     </div>}</div>
-    <div className="composer-area"><form className="composer" onSubmit={e => { e.preventDefault(); send(); }}><textarea rows={1} maxLength={2000} value={input} onChange={e => setInput(e.target.value)} aria-label="Your gold loan question" placeholder="Ask anything about gold loans…" onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }} /><button type="submit" className="send-button" aria-label="Send message" disabled={loading || !input.trim() || !ready}><ArrowUp size={21} /></button></form><div className="panel-disclaimer"><ShieldCheck size={12} /><span>A safe space to learn. One question at a time.</span></div></div>
+    {hasNewMessage && <button type="button" className="new-message-pill" onClick={scrollToBottom}>↓ New message</button>}
+    <div className="composer-area"><form className="composer" onSubmit={e => { e.preventDefault(); send(); }}><textarea rows={1} value={input} onChange={e => { setInput(e.target.value); if (inputHint) setInputHint(null); }} aria-label="Your gold loan question" aria-invalid={Boolean(inputHint)} aria-describedby={inputHint ? 'chat-input-hint' : undefined} placeholder="Ask anything about gold loans…" onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }} /><button type="submit" className="send-button" aria-label="Send message" disabled={loading || !ready || !online}><ArrowUp size={21} /></button></form>{inputHint && <div id="chat-input-hint" className="composer-hint" role="alert">{inputHint}</div>}<div className="panel-disclaimer"><ShieldCheck size={12} /><span>A safe space to learn. One question at a time.</span></div></div>
   </section>;
 }
 
 const faqs = [
   ['What can the CGLP Assistant help me with?', 'Explore gold loan concepts, understand Indian examples, revise course topics, and practise MCQs with your connected CGLP tutor by chat or voice.'],
   ['How do I use Voice Mode?', 'Select Voice or tap “Talk to me”, allow microphone access, then tap “Tap to talk”. Speak naturally and tap “End call” whenever you’re done. Live captions appear when the voice agent provides them.'],
-  ["The mic isn't working — what do I do?", 'Allow microphone permission in your browser, try Chrome, and check that no other app is using your mic. You can also check your device’s input settings and reload the page.'],
+  ["The mic isn't working — what do I do?", 'Tap the lock icon in the browser address bar and allow Microphone. Check that no other app is using your mic. On Instagram, Facebook or WhatsApp, open this page in Chrome instead; voice also needs a secure HTTPS connection.'],
   ['Are the answers always correct?', 'The connected tutor uses your existing CGLP course agent, but always confirm important details with your trainer for exams.'],
   ['Is my chat saved?', 'Your conversation history is saved only on this device and in this browser. Questions are sent to the tutor when you ask them. Tap New chat to clear the saved conversation and start a fresh tutor session.'],
 ];
@@ -125,6 +169,7 @@ export function Assistant() {
   const [userId, setUserId] = useState('');
   const [ready, setReady] = useState(false);
   const [failure, setFailure] = useState<ChatFailure | null>(null);
+  const [online, setOnline] = useState(true);
   const activeSession = useRef('');
 
   useEffect(() => {
@@ -149,6 +194,17 @@ export function Assistant() {
   }, []);
 
   useEffect(() => {
+    const updateOnline = () => setOnline(navigator.onLine);
+    updateOnline();
+    window.addEventListener('online', updateOnline);
+    window.addEventListener('offline', updateOnline);
+    return () => {
+      window.removeEventListener('online', updateOnline);
+      window.removeEventListener('offline', updateOnline);
+    };
+  }, []);
+
+  useEffect(() => {
     if (ready) {
       try {
         localStorage.setItem(MODE_KEY, mode);
@@ -165,7 +221,7 @@ export function Assistant() {
 
   const send = (text: string, retry = false) => {
     const clean = text.trim();
-    if (chatMutation.isPending || !ready || !clean || !sessionId || !userId) return;
+    if (chatMutation.isPending || !ready || !online || !clean || clean.length > 2000 || !sessionId || !userId) return;
     if (!retry) setMessages(previous => [...previous, { id: crypto.randomUUID(), role: 'student', text: clean }]);
     setFailure(null);
     const requestSession = sessionId;
@@ -196,5 +252,5 @@ export function Assistant() {
   };
   const jump = (next: Mode) => { setMode(next); document.getElementById('study')?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'start' }); };
 
-  return <><BackgroundBlobs /><GrainOverlay /><Nav /><main><Hero onMode={jump} /><section id="study" className="study-section" aria-label="Your CGLP tutor" data-ready={ready}><ModeSwitcher mode={mode} onMode={setMode} />{mode === 'chat' ? <ChatPanel messages={messages} loading={chatMutation.isPending} failure={failure} onSend={send} onRetry={() => { if (failure) send(failure.text, true); }} onClear={clear} ready={ready} /> : <VoicePanel userId={userId} ready={ready} />}<div className="below-panel"><span><span className="tiny-dot sage-dot" /> Learn at your own pace</span><span><Leaf size={13} /> A calmer way to prepare</span></div></section><FAQ /></main><footer><span>CGLP Assistant · Certified Gold Loan Professional programme</span><span className="footer-signature"><i /><span className="handwritten">study gently</span></span></footer></>;
+  return <><BackgroundBlobs /><GrainOverlay /><Nav /><main><Hero onMode={jump} /><section id="study" className="study-section" aria-label="Your CGLP tutor" data-ready={ready}><ModeSwitcher mode={mode} onMode={setMode} />{mode === 'chat' ? <ChatPanel messages={messages} loading={chatMutation.isPending} failure={failure} onSend={send} onRetry={() => { if (failure) send(failure.text, true); }} onClear={clear} ready={ready} online={online} /> : <VoicePanel userId={userId} ready={ready} onUseChat={() => setMode('chat')} />}<div className="below-panel"><span><span className="tiny-dot sage-dot" /> Learn at your own pace</span><span><Leaf size={13} /> A calmer way to prepare</span></div></section><FAQ /></main><footer><span>CGLP Assistant · Certified Gold Loan Professional programme</span><span className="footer-signature"><i /><span className="handwritten">study gently</span></span></footer></>;
 }

@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, cleanup } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Assistant, CHAT_KEY, MODE_KEY, USER_KEY, createSessionId, readConversation, readMessages } from '@/components/cglp/assistant';
+import { Assistant, CHAT_KEY, MODE_KEY, USER_KEY, ChatPanel, createSessionId, readConversation, readMessages } from '@/components/cglp/assistant';
 import { getVoiceAllowance, sendChatMessage } from '@/lib/cglp.functions';
 
 vi.mock('@/lib/cglp.functions', () => ({
@@ -29,6 +29,7 @@ beforeEach(() => {
   vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} });
   Element.prototype.scrollIntoView = vi.fn();
   Object.assign(navigator, { clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } });
+  Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
   chatMock.mockReset();
   vi.mocked(getVoiceAllowance).mockResolvedValue({ remainingSeconds: 600 });
 });

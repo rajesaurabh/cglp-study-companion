@@ -15,10 +15,11 @@ vi.mock('@tanstack/react-start', async original => ({ ...await original(), useSe
 const userId = 'student-123e4567-e89b-42d3-a456-426614174000';
 const callId = '123e4567-e89b-42d3-a456-426614174000';
 const stop = vi.fn();
+const useChat = vi.fn();
 async function settle() { await act(async () => { for (let i = 0; i < 15; i++) await Promise.resolve(); }); }
 function open() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  return render(<QueryClientProvider client={client}><VoicePanel userId={userId} ready /></QueryClientProvider>);
+  return render(<QueryClientProvider client={client}><VoicePanel userId={userId} ready onUseChat={useChat} /></QueryClientProvider>);
 }
 async function start() {
   fireEvent.click(screen.getByRole('button', { name: 'Tap to talk' }));
@@ -30,6 +31,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   sdk.listeners.clear();
   sdk.connect.mockResolvedValue(undefined);
+  Object.defineProperty(window, 'isSecureContext', { configurable: true, value: true });
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: vi.fn().mockResolvedValue({ getTracks: () => [{ stop }] }) } });
   vi.mocked(getVoiceAllowance).mockResolvedValue({ remainingSeconds: 600 });
   vi.mocked(createVoiceToken).mockResolvedValue({ token: 'test-single-use-token', agentId: 'existing-agent', callId, allowedSeconds: 600 });
