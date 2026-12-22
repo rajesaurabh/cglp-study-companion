@@ -1,6 +1,5 @@
 import { createServerFn } from '@tanstack/react-start';
 import { z } from 'zod';
-import { kolkataDate, requestLyzrReply, requestVoiceToken } from './cglp-agents.server';
 
 const studentId = z.string().regex(/^student-[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
 const sessionId = z.string().regex(/^cglp-[a-f0-9]{8}-\d{1,16}$/i);
@@ -30,6 +29,7 @@ export const sendChatMessage = createServerFn({ method: 'POST' })
       return { error: 'The tutor is taking a little break. Please try again.' };
     }
     if (allowed !== true) return { error: 'Please slow down a little. Try again in a few minutes.' };
+    const { requestLyzrReply } = await import('./cglp-agents.server');
     return requestLyzrReply(data);
   });
 
@@ -37,6 +37,7 @@ export const getVoiceAllowance = createServerFn({ method: 'GET' })
   .inputValidator(data => voiceInput.parse(data))
   .handler(async ({ data }) => {
     const { supabaseAdmin } = await import('@/integrations/supabase/client.server');
+    const { kolkataDate } = await import('./cglp-agents.server');
     const { data: usage, error } = await supabaseAdmin
       .from('voice_usage')
       .select('seconds_used')
@@ -67,6 +68,7 @@ export const createVoiceToken = createServerFn({ method: 'POST' })
     if ('error' in parsedReservation.data) return { error: parsedReservation.data.error };
 
     const { callId, allowedSeconds } = parsedReservation.data;
+    const { requestVoiceToken } = await import('./cglp-agents.server');
     const tokenResult = await requestVoiceToken();
     if ('error' in tokenResult) {
       const { error: releaseError } = await supabaseAdmin.rpc('finish_voice_call', {

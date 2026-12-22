@@ -72,6 +72,34 @@ describe('live voice lifecycle', () => {
     expect(sdk.disconnect).toHaveBeenCalledOnce();
     expect(finishVoiceCall).toHaveBeenCalledOnce();
   });
+  it('automatically retries a failed token request once with a fresh token', async () => {
+    vi.mocked(createVoiceToken).mockRejectedValueOnce(new Error('temporary network failure'));
+    open(); await settle(); await start();
+    expect(createVoiceToken).toHaveBeenCalledTimes(2);
+    expect(sdk.connect).toHaveBeenCalledOnce();
+    expect(screen.getByRole('button', { name: 'End call' })).toBeEnabled();
+  });
+
+  it('offers a fresh-token reconnect after a call drops', async () => {
+    open(); await settle(); await start();
+    act(() => sdk.listeners.get('error')?.()); await settle();
+    expect(screen.getByRole('alert')).toHaveTextContent('The call dropped mid-way');
+    expect(finishVoiceCall).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: 'Reconnect' })); await settle();
+    act(() => sdk.listeners.get('session_started')?.());
+    expect(createVoiceToken).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('button', { name: 'End call' })).toBeEnabled();
+  });
+
+  it('explains a missing microphone and offers chat instead', async () => {
+    vi.mocked(navigator.mediaDevices.getUserMedia).mockRejectedValue(new DOMException('Missing', 'NotFoundError'));
+    open(); await settle();
+    fireEvent.click(screen.getByRole('button', { name: 'Tap to talk' })); await settle();
+    expect(screen.getByRole('alert')).toHaveTextContent('No microphone was found');
+    fireEvent.click(screen.getByRole('button', { name: 'Use chat instead' }));
+    expect(useChat).toHaveBeenCalledOnce();
+  });
+
   it('cancels a pending connection when hidden for sixty seconds', async () => {
     let resolve!: (value: Awaited<ReturnType<typeof createVoiceToken>>) => void;
     vi.mocked(createVoiceToken).mockReturnValue(new Promise(done => { resolve = done; }));

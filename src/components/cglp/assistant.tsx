@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, BookOpen, Check, ChevronRight, Copy, Leaf, MessageCircle, Mic, Plus, RotateCcw, ShieldCheck, Sparkles } from 'lucide-react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import * as Accordion from '@radix-ui/react-accordion';
 import { useMutation } from '@tanstack/react-query';
 import { useServerFn } from '@tanstack/react-start';
 import { sendChatMessage } from '@/lib/cglp.functions';
 import { VoicePanel } from './voice-panel';
+
+const MarkdownReply = lazy(() => import('./markdown-reply'));
 
 export type Mode = 'chat' | 'voice';
 export type Message = { id: string; role: 'student' | 'assistant'; text: string };
@@ -140,7 +140,7 @@ export function ChatPanel({ messages, loading, failure, onSend, onRetry, onClear
       nearBottom.current = close;
       if (close) setHasNewMessage(false);
     }}>{messages.length === 0 ? <div className="empty-state"><div className="tutor-mark"><Leaf size={28} strokeWidth={1.4} /><span className="tutor-spark">✦</span></div><h2>Hi there, let’s make it simple.</h2><p>A tricky concept, a quick revision, or a little practice.<br />What would you like to explore today?</p><div className="prompt-heading">A few ideas to get you started <span aria-hidden="true">↴</span></div><StarterPrompts onSend={onSend} /></div> : <div className="messages" role="log" aria-label="Conversation" aria-live="polite" aria-busy={loading}>
-      {messages.map(message => <div className={`message-row ${message.role}`} key={message.id}>{message.role === 'assistant' && <span className="message-avatar"><span className="tiny-dot" /></span>}<div className="message-bubble">{message.role === 'assistant' ? <><ReactMarkdown remarkPlugins={[remarkGfm]} components={{ table: ({ children }) => <div className="markdown-table-scroll"><table>{children}</table></div> }}>{message.text}</ReactMarkdown><CopyReply text={message.text} /></> : message.text}</div></div>)}
+      {messages.map(message => <div className={`message-row ${message.role}`} key={message.id}>{message.role === 'assistant' && <span className="message-avatar"><span className="tiny-dot" /></span>}<div className="message-bubble">{message.role === 'assistant' ? <><Suspense fallback={null}><MarkdownReply text={message.text} /></Suspense><CopyReply text={message.text} /></> : message.text}</div></div>)}
       {loading && <div className="message-row assistant"><span className="message-avatar"><span className="tiny-dot" /></span><div className="thinking" role="status" aria-label="Thinking"><i /><i /><i /><span>thinking…</span></div></div>}
       {failure && !loading && <div className="chat-error" role="alert"><span>{failure.message} Your question is still here.</span><button type="button" onClick={onRetry} disabled={!online}>Try again</button></div>}
     </div>}</div>

@@ -51,7 +51,7 @@ describe('CGLP live chat rules', () => {
     expect(request?.data.userId).toMatch(/^student-[0-9a-f-]{36}$/);
     expect(request?.data.sessionId).toMatch(/^cglp-[a-f0-9]{8}-\d+$/);
     await act(async () => { resolveReply({ reply: '**LTV** means loan-to-value.' }); await Promise.resolve(); });
-    expect(screen.getByText('LTV')).toBeInTheDocument();
+    expect(await screen.findByText('LTV')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Copy reply' }));
     await settle();
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith('**LTV** means loan-to-value.');
@@ -102,6 +102,48 @@ describe('CGLP live chat rules', () => {
     expect(localStorage.getItem(MODE_KEY)).toBe('voice');
     expect(screen.getByRole('button', { name: 'Tap to talk' })).toBeInTheDocument();
     expect(screen.queryByText(/demo/i)).not.toBeInTheDocument();
+  });
+
+  it('gently validates empty and overlong questions without sending them', () => {
+    const onSend = vi.fn();
+    render(<ChatPanel messages={[]} loading={false} failure={null} onSend={onSend} onRetry={vi.fn()} onClear={vi.fn()} ready online />);
+    const input = screen.getByLabelText('Your gold loan question');
+    fireEvent.submit(input.closest('form')!);
+    expect(screen.getByRole('alert')).toHaveTextContent('Write a question first');
+    fireEvent.change(input, { target: { value: 'x'.repeat(2001) } });
+    fireEvent.submit(input.closest('form')!);
+    expect(screen.getByRole('alert')).toHaveTextContent('under 2,000 characters');
+    expect(onSend).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: 'A short question' } });
+    fireEvent.submit(input.closest('form')!);
+    expect(onSend).toHaveBeenCalledWith('A short question');
+  });
+
+  it('shows an offline note, disables sending, and restores the composer when online', () => {
+    const onSend = vi.fn();
+    const view = render(<ChatPanel messages={[]} loading={false} failure={null} onSend={onSend} onRetry={vi.fn()} onClear={vi.fn()} ready online={false} />);
+    expect(screen.getByRole('status')).toHaveTextContent('You’re offline');
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Your gold loan question'), { target: { value: 'Saved while offline' } });
+    view.rerender(<ChatPanel messages={[]} loading={false} failure={null} onSend={onSend} onRetry={vi.fn()} onClear={vi.fn()} ready online />);
+    expect(screen.queryByText(/You’re offline/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(onSend).toHaveBeenCalledWith('Saved while offline');
+  });
+
+  it('keeps wide tables inside the reply and offers a new-message pill when scrolled up', async () => {
+    const initial = [{ id: '1', role: 'assistant' as const, text: '| One | Two |\n| --- | --- |\n| A | B |' }];
+    const view = render(<ChatPanel messages={initial} loading={false} failure={null} onSend={vi.fn()} onRetry={vi.fn()} onClear={vi.fn()} ready online />);
+    expect((await screen.findByRole('table')).parentElement).toHaveClass('markdown-table-scroll');
+    const area = document.querySelector('.chat-scroll') as HTMLDivElement;
+    Object.defineProperties(area, { scrollHeight: { configurable: true, value: 1000 }, clientHeight: { configurable: true, value: 300 } });
+    area.scrollTo = vi.fn();
+    area.scrollTop = 0;
+    fireEvent.scroll(area);
+    view.rerender(<ChatPanel messages={[...initial, { id: '2', role: 'assistant', text: 'New explanation' }]} loading={false} failure={null} onSend={vi.fn()} onRetry={vi.fn()} onClear={vi.fn()} ready online />);
+    fireEvent.click(screen.getByRole('button', { name: '↓ New message' }));
+    expect(area.scrollTo).toHaveBeenCalledWith({ top: 1000, behavior: 'smooth' });
+    expect(screen.queryByRole('button', { name: '↓ New message' })).not.toBeInTheDocument();
   });
 
   it('ignores damaged device storage and legacy conversations get a fresh session', () => {
