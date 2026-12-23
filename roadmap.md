@@ -9,10 +9,10 @@
 - [x] Check desktop and 360px mobile interactions, persistence, New chat, and page overflow.
 
 # Final polish
-- [ ] Add calm chat validation, offline state, and preserved-message retries.
-- [ ] Add voice recovery actions, one automatic token retry, and reconnect with a fresh token.
-- [ ] Add dynamic-viewport chat, smart scrolling, safe areas, 16px inputs, scrollable tables, and press feedback.
-- [ ] Add home-screen manifest/icons and WhatsApp share metadata/image.
-- [ ] Verify credential boundaries, six starter prompts, persistence, voice recovery, 360px/390px/desktop layouts, slow 3G, and Lighthouse scores.
+- [x] Add calm chat validation, offline state, and preserved-message retries.
+- [x] Add voice recovery actions, one automatic token retry, and reconnect with a fresh token.
+- [x] Add dynamic-viewport chat, smart scrolling, safe areas, 16px inputs, scrollable tables, and press feedback.
+- [x] Add home-screen manifest/icons and WhatsApp share metadata/image.
+- [x] Verify credential boundaries, six starter prompts, persistence, voice recovery, 360px/390px/desktop layouts, slow 3G, and Lighthouse scores (production mobile: 93 performance, 100 accessibility).
 
-Live voice was checked with a simulated browser microphone, not human speech or audible playback. Abrupt browser termination may prevent the final usage report; the existing server reservation conservatively preserves the daily cap.
+All 24 automated tests pass. Live voice start/end, denied-microphone recovery, and switching modes during a second call passed; a fresh third call also started and ended. Voice was checked with a simulated browser microphone, not human speech or audible playback. Abrupt browser termination may prevent the final usage report; the existing server reservation conservatively preserves the daily cap.

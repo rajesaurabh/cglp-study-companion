@@ -17,8 +17,7 @@ const callId = '123e4567-e89b-42d3-a456-426614174000';
 const stop = vi.fn();
 const useChat = vi.fn();
 async function settle() { await act(async () => { for (let i = 0; i < 15; i++) await Promise.resolve(); }); }
-function open() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+function open(client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })) {
   return render(<QueryClientProvider client={client}><VoicePanel userId={userId} ready onUseChat={useChat} /></QueryClientProvider>);
 }
 async function start() {
@@ -98,6 +97,31 @@ describe('live voice lifecycle', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('No microphone was found');
     fireEvent.click(screen.getByRole('button', { name: 'Use chat instead' }));
     expect(useChat).toHaveBeenCalledOnce();
+  });
+
+  it('restores available minutes after switching modes during a second call', async () => {
+    let refreshAllowance!: (value: { remainingSeconds: number }) => void;
+    vi.mocked(getVoiceAllowance)
+      .mockResolvedValueOnce({ remainingSeconds: 600 })
+      .mockImplementationOnce(() => new Promise(resolve => { refreshAllowance = resolve; }));
+    vi.mocked(finishVoiceCall)
+      .mockResolvedValueOnce({ remainingSeconds: 590 })
+      .mockResolvedValueOnce({ remainingSeconds: 580 });
+    vi.mocked(createVoiceToken)
+      .mockResolvedValueOnce({ token: 'first-test-token', agentId: 'existing-agent', callId, allowedSeconds: 600 })
+      .mockResolvedValueOnce({ token: 'second-test-token', agentId: 'existing-agent', callId: '123e4567-e89b-42d3-a456-426614174001', allowedSeconds: 590 });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    const first = open(client); await settle(); await start();
+    fireEvent.click(screen.getByRole('button', { name: 'End call' })); await settle();
+    await start();
+    await act(async () => refreshAllowance({ remainingSeconds: 0 }));
+    expect(screen.getByRole('button', { name: 'End call' })).toBeEnabled();
+
+    first.unmount(); await settle();
+    open(client); await settle();
+    expect(finishVoiceCall).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('button', { name: 'Tap to talk' })).toBeEnabled();
+    expect(screen.getByText('Minutes left today: 9')).toBeInTheDocument();
   });
 
   it('cancels a pending connection when hidden for sixty seconds', async () => {

@@ -46,7 +46,10 @@ export function VoicePanel({ userId, ready, onUseChat }: { userId: string; ready
   });
 
   useEffect(() => {
-    if (allowance.data && 'remainingSeconds' in allowance.data) {
+    // Reservations hold the full remaining allowance until the call finishes.
+    // Ignore that temporary zero while connecting or talking; the reservation
+    // response already provides the seconds available to this call.
+    if (!call.current && !startGuard.current && allowance.data && 'remainingSeconds' in allowance.data) {
       setRemainingSeconds(allowance.data.remainingSeconds);
     }
   }, [allowance.data]);
@@ -62,13 +65,16 @@ export function VoicePanel({ userId, ready, onUseChat }: { userId: string; ready
   }, []);
 
   const reportUsage = useCallback((callId: string, seconds: number) => {
-    finishMutation.mutate({ data: { userId, callId, seconds } }, {
-      onSuccess: result => {
-        if ('remainingSeconds' in result) {
-          if (mounted.current) setRemainingSeconds(result.remainingSeconds);
-          void queryClient.invalidateQueries({ queryKey: ['voice-allowance', userId] });
-        }
-      },
+    // This promise outlives the panel when a mode switch ends the call. Update
+    // the shared cache here so the next Voice panel does not reuse a stale zero.
+    void finishMutation.mutateAsync({ data: { userId, callId, seconds } }).then(result => {
+      if ('remainingSeconds' in result) {
+        queryClient.setQueryData(['voice-allowance', userId], result);
+        if (mounted.current) setRemainingSeconds(result.remainingSeconds);
+        void queryClient.invalidateQueries({ queryKey: ['voice-allowance', userId] });
+      }
+    }).catch(() => {
+      // The server-side reservation conservatively preserves the daily limit.
     });
   }, [finishMutation, queryClient, userId]);
 
